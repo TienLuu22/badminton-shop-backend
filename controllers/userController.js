@@ -71,8 +71,7 @@ const loginUser = async (req, res) => {
       token: generateToken(user),
       data: {
         _id: user._id,
-        fullName: user.fullName,
-        email: user.email,
+        fullName: user.fullName || user.name || user.email.split('@')[0],        email: user.email,
         role: user.role,
         addresses: user.addresses
       }
