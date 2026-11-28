@@ -99,7 +99,7 @@ router.post('/login', async (req, res) => {
       message: 'Đăng nhập thành công!',
       data: {
         _id: user._id,
-        fullName: user.fullName,
+        fullName: user.fullName || user.name || user.email.split('@')[0],
         email: user.email,
         phone: user.phone,
         role: user.role || 'customer'
