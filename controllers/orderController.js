@@ -256,8 +256,8 @@ const getAllOrdersAdmin = async (req, res) => {
 
 const ALLOWED_TRANSITION = {
   pending: ['confirmed', 'cancelled'],
-  confirmed: ['shipping', 'cancelled'],
-  shipping: ['delivered', 'cancelled'],
+  confirmed: ['shipping'],
+  shipping: ['delivered'],
   delivered: [],
   cancelled: []
 }
