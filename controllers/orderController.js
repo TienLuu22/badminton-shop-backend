@@ -254,6 +254,14 @@ const getAllOrdersAdmin = async (req, res) => {
   }
 };
 
+const ALLOWED_TRANSITION = {
+  pending: ['confirmed', 'cancelled'],
+  confirmed: ['shipping', 'cancelled'],
+  shipping: ['delivered', 'cancelled'],
+  delivered: [],
+  cancelled: []
+}
+
 // 7. ADMIN: CẬP NHẬT TRẠNG THÁI ĐƠN HÀNG (PATCH /api/orders/admin/:orderId/status)
 const updateOrderStatusAdmin = async (req, res) => {
   try {
@@ -264,6 +272,16 @@ const updateOrderStatusAdmin = async (req, res) => {
     }
 
     const prevStatus = order.status;
+
+    if(status !== prevStatus){
+      const allowedNext = ALLOWED_TRANSITION[prevStatus] || [];
+      if(!allowedNext.includes(status)){
+        return res.status(400).json({
+          success:false,
+          message: 'không thể chuyển trạng thái từ "${prevStatus}" sang "${status}"'
+        });
+      }
+    }
 
     // Nếu chuyển sang 'cancelled' từ trạng thái chưa hủy -> tự động hoàn trả tồn kho
     if (status === 'cancelled' && prevStatus !== 'cancelled') {
