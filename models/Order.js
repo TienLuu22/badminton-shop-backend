@@ -34,12 +34,12 @@ const orderSchema = new mongoose.Schema(
     },
     paymentStatus: {
       type: String,
-      enum: ['unpaid', 'paid', 'refunded'],
+      enum: ['unpaid', 'paid', 'refunded','pending'],
       default: 'unpaid'
     },
     status: {
       type: String,
-      enum: ['pending', 'confirmed', 'shipping', 'delivered', 'cancelled', 'returned'],
+      enum: ['pending', 'confirmed', 'shipping', 'delivered', 'cancelled', 'returned','completed'],
       default: 'pending'
     },
     shippingFee: { type: mongoose.Schema.Types.Decimal128, default: 0, get: decimalToNumber },
