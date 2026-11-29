@@ -405,5 +405,7 @@ module.exports = {
   getOrderById, 
   cancelOrder, 
   getAllOrdersAdmin, 
-  updateOrderStatusAdmin 
+  updateOrderStatusAdmin,
+  updateShippingInfoAdmin,
+  customerConfirmOrReturnOrder
 };
