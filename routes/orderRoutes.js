@@ -7,7 +7,9 @@ const {
   getOrderById,
   cancelOrder,
   getAllOrdersAdmin,
-  updateOrderStatusAdmin 
+  updateOrderStatusAdmin,
+  updateShippingInfoAdmin, 
+  customerConfirmOrReturnOrder
 } = require('../controllers/orderController');
 const{ requireAdmin } = require('../middleware/adminAuth')
 
@@ -18,5 +20,7 @@ router.get('/:orderId', getOrderById);           // GET   /api/orders/:orderId
 router.patch('/:orderId/cancel', cancelOrder);   // PATCH /api/orders/:orderId/cancel
 router.get('/admin/all', requireAdmin, getAllOrdersAdmin);
 router.patch('/admin/:orderId/status', requireAdmin, updateOrderStatusAdmin);
+router.patch('/admin/:orderId/shipping', requireAdmin, updateShippingInfoAdmin);
+router.patch('/:orderId/customer-action', customerConfirmOrReturnOrder);
 
 module.exports = router;

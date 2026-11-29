@@ -259,7 +259,8 @@ const ALLOWED_TRANSITION = {
   confirmed: ['shipping'],
   shipping: ['delivered'],
   delivered: [],
-  cancelled: []
+  cancelled: [],
+  returned: []
 }
 
 // 7. ADMIN: CẬP NHẬT TRẠNG THÁI ĐƠN HÀNG (PATCH /api/orders/admin/:orderId/status)
@@ -283,15 +284,19 @@ const updateOrderStatusAdmin = async (req, res) => {
       }
     }
 
-    // Nếu chuyển sang 'cancelled' từ trạng thái chưa hủy -> tự động hoàn trả tồn kho
-    if (status === 'cancelled' && prevStatus !== 'cancelled') {
-      for (const item of order.items) {
+    const isRestockStatus = (status === 'cancelled' || status ==='returned') &&
+                            prevStatus !== 'cancelled' && prevStatus !== 'returned';
+    if(isRestockStatus){
+      for(const item of order.items){
         await Product.findOneAndUpdate(
-          { _id: item.productId, 'variants.sku': item.sku },
-          { $inc: { 'variants.$.stock': item.quantity } }
+          {_id: item.productId, 'variants.sku': item.sku},
+          {$inc: {'variants.$.stock': item.quantity}}
         );
       }
     }
+
+    // Nếu chuyển sang 'cancelled' từ trạng thái chưa hủy -> tự động hoàn trả tồn kho
+    
 
     if (status) order.status = status;
     if (paymentStatus) {
@@ -308,6 +313,88 @@ const updateOrderStatusAdmin = async (req, res) => {
     });
   } catch (error) {
     res.status(400).json({ success: false, message: 'Lỗi cập nhật trạng thái đơn', error: error.message });
+  }
+};
+
+const ADMIN_ALLOWED_TRANSITTIONS = {
+  pending: ['confirmed', 'cancelled'],
+  confirmed: ['shipping'],
+  shipping: ['delivered'],
+  delivered: [],
+  completed: [],
+  cancelled: [],
+  returned: []
+};
+
+const updateShippingInfoAdmin = async (req, res) => {
+  try {
+    const order = await Order.findById(req.params.orderId);
+    if (!order) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn hàng' });
+
+    if (order.status !== 'pending') {
+      return res.status(400).json({
+        success: false,
+        message: 'Đơn hàng đã xác nhận hoặc đang giao, không thể chỉnh sửa thông tin giao nhận!'
+      });
+    }
+
+    const { receiverName, phone, province, district, ward, street, note } = req.body;
+    order.shippingAddress = {
+      ...order.shippingAddress,
+      receiverName: receiverName ?? order.shippingAddress.receiverName,
+      phone: phone ?? order.shippingAddress.phone,
+      province: province ?? order.shippingAddress.province,
+      district: district ?? order.shippingAddress.district,
+      ward: ward ?? order.shippingAddress.ward,
+      street: street ?? order.shippingAddress.street
+    };
+    if (note !== undefined) order.note = note;
+
+    await order.save();
+    res.status(200).json({ success: true, message: 'Đã cập nhật thông tin giao nhận!', data: order });
+  } catch (error) {
+    res.status(400).json({ success: false, message: 'Lỗi cập nhật địa chỉ', error: error.message });
+  }
+};
+
+// 9. KHÁCH HÀNG: XÁC NHẬN ĐÃ NHẬN HÀNG HOẶC YÊU CẦU HOÀN/TRẢ (KHI ĐƠN DELIVERED)
+const customerConfirmOrReturnOrder = async (req, res) => {
+  try {
+    const { action, reason } = req.body; // action: 'confirm' hoặc 'return'
+    const order = await Order.findById(req.params.orderId);
+    if (!order) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn hàng' });
+
+    if (order.status !== 'delivered') {
+      return res.status(400).json({
+        success: false,
+        message: 'Chỉ thực hiện được thao tác này khi đơn hàng đã giao thành công!'
+      });
+    }
+
+    if (action === 'confirm') {
+      order.status = 'completed';
+    } else if (action === 'return') {
+      order.status = 'returned';
+      if (reason) order.note = `${order.note ? order.note + ' | ' : ''}[Khách hoàn hàng]: ${reason}`;
+      // Cộng trả lại tồn kho khi khách hoàn/trả hàng
+      for (const item of order.items) {
+        await Product.findOneAndUpdate(
+          { _id: item.productId, 'variants.sku': item.sku },
+          { $inc: { 'variants.$.stock': item.quantity } }
+        );
+      }
+    } else {
+      return res.status(400).json({ success: false, message: 'Hành động không hợp lệ!' });
+    }
+
+    await order.save();
+    res.status(200).json({
+      success: true,
+      message: action === 'confirm' ? 'Cảm ơn bạn đã xác nhận nhận hàng!' : 'Đã ghi nhận yêu cầu hoàn/trả hàng!',
+      data: order
+    });
+  } catch (error) {
+    res.status(400).json({ success: false, message: 'Lỗi xử lý đơn hàng', error: error.message });
   }
 };
 

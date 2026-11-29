@@ -39,7 +39,7 @@ const orderSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['pending', 'confirmed', 'shipping', 'delivered', 'cancelled'],
+      enum: ['pending', 'confirmed', 'shipping', 'delivered', 'cancelled', 'returned'],
       default: 'pending'
     },
     shippingFee: { type: mongoose.Schema.Types.Decimal128, default: 0, get: decimalToNumber },
