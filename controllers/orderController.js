@@ -1,8 +1,9 @@
 const Order = require('../models/Order');
 const Product = require('../models/Product');
+const Cart = require('../models/Cart');
 require('../models/User');
 
-// 1. CREATE: Đặt đơn hàng mới (Tự động kiểm tra & trừ tồn kho từng phân loại)
+// 1. CREATE: Đặt đơn hàng mới
 const createOrder = async (req, res) => {
   try {
     const { userId, items, shippingAddress, paymentMethod, shippingFee = 0, note = '' } = req.body;
@@ -14,7 +15,6 @@ const createOrder = async (req, res) => {
     let subtotal = 0;
     const orderItemsSnapshot = [];
 
-    // Duyệt từng món khách đặt để kiểm tra tồn kho và chụp bản sao (Snapshot) giá/tên
     for (const item of items) {
       const product = await Product.findOneAndUpdate(
         {
@@ -23,9 +23,7 @@ const createOrder = async (req, res) => {
             $elemMatch: { sku: item.sku.toUpperCase(), stock: { $gte: item.quantity } }
           }
         },
-        {
-          $inc: { 'variants.$.stock': -item.quantity } // Trừ tồn kho nguyên tử
-        },
+        { $inc: { 'variants.$.stock': -item.quantity } },
         { new: true }
       );
 
@@ -36,13 +34,13 @@ const createOrder = async (req, res) => {
         });
       }
 
-      // Tìm đúng biến thể khách mua để lấy giá hiện hành tại thời điểm đặt
       const variant = product.variants.find(v => v.sku === item.sku.toUpperCase());
-      const unitPrice = variant.salePrice != null ? parseFloat(variant.salePrice.toString()) : parseFloat(variant.price.toString());
+      const unitPrice = variant.salePrice != null
+        ? parseFloat(variant.salePrice.toString())
+        : parseFloat(variant.price.toString());
 
       subtotal += unitPrice * item.quantity;
 
-      // Lưu cứng Snapshot vào đơn hàng để tránh sai lệch nếu sau này shop đổi giá
       orderItemsSnapshot.push({
         productId: product._id,
         productName: product.name,
@@ -53,7 +51,6 @@ const createOrder = async (req, res) => {
       });
     }
 
-    // Tạo mã đơn hàng tự động (VD: ORD-1732610000123)
     const orderCode = `ORD-${Date.now()}`;
     const totalAmount = subtotal + Number(shippingFee);
 
@@ -82,7 +79,7 @@ const createOrder = async (req, res) => {
   }
 };
 
-// 2. READ + POPULATE: Lấy lịch sử đơn hàng của 1 khách hàng
+// 2. READ: Lấy lịch sử đơn hàng của 1 khách hàng
 const getOrdersByUser = async (req, res) => {
   try {
     const orders = await Order.find({ userId: req.params.userId })
@@ -103,14 +100,11 @@ const getOrdersByUser = async (req, res) => {
   }
 };
 
-const Cart = require('../models/Cart');
-
 // 3. THANH TOÁN TRỰC TIẾP TỪ GIỎ HÀNG (POST /api/orders/checkout)
 const checkoutFromCart = async (req, res) => {
   try {
     const { userId, shippingAddress, paymentMethod = 'cod', shippingFee = 30000, note = '' } = req.body;
 
-    // 1. Lấy giỏ hàng hiện tại của khách
     const cart = await Cart.findOne({ userId });
     if (!cart || cart.items.length === 0) {
       return res.status(400).json({ success: false, message: 'Giỏ hàng đang trống, không thể thanh toán' });
@@ -119,7 +113,6 @@ const checkoutFromCart = async (req, res) => {
     let subtotal = 0;
     const orderItemsSnapshot = [];
 
-    // 2. Kiểm tra tồn kho & trừ kho từng món trong giỏ
     for (const item of cart.items) {
       const product = await Product.findOneAndUpdate(
         {
@@ -157,7 +150,6 @@ const checkoutFromCart = async (req, res) => {
       });
     }
 
-    // 3. Tạo đơn hàng Snapshot
     const newOrder = await Order.create({
       orderCode: `ORD-${Date.now()}`,
       userId,
@@ -170,7 +162,6 @@ const checkoutFromCart = async (req, res) => {
       note
     });
 
-    // 4. Làm trống giỏ hàng sau khi thanh toán thành công
     await Cart.findOneAndUpdate({ userId }, { $set: { items: [] } });
 
     res.status(201).json({
@@ -215,7 +206,6 @@ const cancelOrder = async (req, res) => {
       });
     }
 
-    // Hoàn trả lại số lượng tồn kho cho từng phân loại SKU
     for (const item of order.items) {
       await Product.findOneAndUpdate(
         { _id: item.productId, 'variants.sku': item.sku },
@@ -254,14 +244,15 @@ const getAllOrdersAdmin = async (req, res) => {
   }
 };
 
-const ALLOWED_TRANSITION = {
+const ADMIN_ALLOWED_TRANSITIONS = {
   pending: ['confirmed', 'cancelled'],
   confirmed: ['shipping'],
   shipping: ['delivered'],
   delivered: [],
+  completed: [],
   cancelled: [],
   returned: []
-}
+};
 
 // 7. ADMIN: CẬP NHẬT TRẠNG THÁI ĐƠN HÀNG (PATCH /api/orders/admin/:orderId/status)
 const updateOrderStatusAdmin = async (req, res) => {
@@ -274,35 +265,31 @@ const updateOrderStatusAdmin = async (req, res) => {
 
     const prevStatus = order.status;
 
-    if(status !== prevStatus){
-      const allowedNext = ALLOWED_TRANSITION[prevStatus] || [];
-      if(!allowedNext.includes(status)){
+    if (status && status !== prevStatus) {
+      const allowedNext = ADMIN_ALLOWED_TRANSITIONS[prevStatus] || [];
+      if (!allowedNext.includes(status)) {
         return res.status(400).json({
-          success:false,
-          message: 'không thể chuyển trạng thái từ "${prevStatus}" sang "${status}"'
+          success: false,
+          message: `Không thể chuyển trạng thái từ "${prevStatus}" sang "${status}"`
         });
       }
     }
 
-    const isRestockStatus = (status === 'cancelled' || status ==='returned') &&
-                            prevStatus !== 'cancelled' && prevStatus !== 'returned';
-    if(isRestockStatus){
-      for(const item of order.items){
+    // Hoàn kho khi Admin hủy đơn từ trạng thái pending
+    if (status === 'cancelled' && prevStatus === 'pending') {
+      for (const item of order.items) {
         await Product.findOneAndUpdate(
-          {_id: item.productId, 'variants.sku': item.sku},
-          {$inc: {'variants.$.stock': item.quantity}}
+          { _id: item.productId, 'variants.sku': item.sku },
+          { $inc: { 'variants.$.stock': item.quantity } }
         );
       }
     }
-
-    // Nếu chuyển sang 'cancelled' từ trạng thái chưa hủy -> tự động hoàn trả tồn kho
-    
 
     if (status) order.status = status;
     if (paymentStatus) {
       order.paymentStatus = paymentStatus;
     } else if (status === 'delivered' && order.paymentStatus !== 'paid') {
-      order.paymentStatus = 'paid'; // Giao thành công mặc định thu đủ tiền
+      order.paymentStatus = 'paid';
     }
 
     await order.save();
@@ -316,16 +303,7 @@ const updateOrderStatusAdmin = async (req, res) => {
   }
 };
 
-const ADMIN_ALLOWED_TRANSITTIONS = {
-  pending: ['confirmed', 'cancelled'],
-  confirmed: ['shipping'],
-  shipping: ['delivered'],
-  delivered: [],
-  completed: [],
-  cancelled: [],
-  returned: []
-};
-
+// 8. ADMIN: SỬA THÔNG TIN GIAO NHẬN (CHỈ KHI ĐƠN ĐANG PENDING)
 const updateShippingInfoAdmin = async (req, res) => {
   try {
     const order = await Order.findById(req.params.orderId);
@@ -360,7 +338,7 @@ const updateShippingInfoAdmin = async (req, res) => {
 // 9. KHÁCH HÀNG: XÁC NHẬN ĐÃ NHẬN HÀNG HOẶC YÊU CẦU HOÀN/TRẢ (KHI ĐƠN DELIVERED)
 const customerConfirmOrReturnOrder = async (req, res) => {
   try {
-    const { action, reason } = req.body; // action: 'confirm' hoặc 'return'
+    const { action, reason } = req.body;
     const order = await Order.findById(req.params.orderId);
     if (!order) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn hàng' });
 
@@ -376,7 +354,6 @@ const customerConfirmOrReturnOrder = async (req, res) => {
     } else if (action === 'return') {
       order.status = 'returned';
       if (reason) order.note = `${order.note ? order.note + ' | ' : ''}[Khách hoàn hàng]: ${reason}`;
-      // Cộng trả lại tồn kho khi khách hoàn/trả hàng
       for (const item of order.items) {
         await Product.findOneAndUpdate(
           { _id: item.productId, 'variants.sku': item.sku },
@@ -399,12 +376,12 @@ const customerConfirmOrReturnOrder = async (req, res) => {
 };
 
 module.exports = {
-  createOrder, 
-  getOrdersByUser, 
-  checkoutFromCart, 
-  getOrderById, 
-  cancelOrder, 
-  getAllOrdersAdmin, 
+  createOrder,
+  getOrdersByUser,
+  checkoutFromCart,
+  getOrderById,
+  cancelOrder,
+  getAllOrdersAdmin,
   updateOrderStatusAdmin,
   updateShippingInfoAdmin,
   customerConfirmOrReturnOrder
