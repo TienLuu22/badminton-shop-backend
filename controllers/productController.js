@@ -1,6 +1,18 @@
 const Product = require('../models/Product');
-require('../models/Brand');
-require('../models/Category');
+const Brand = require('../models/Brand');
+const Category = require('../models/Category');
+
+
+const toSlug = (str) => str
+  .toLowerCase()
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/đ/g, 'd')
+  .replace(/[^a-z0-9\s-]/g, '')
+  .trim()
+  .replace(/\s+/g, '-');
+
+
 
 const getAllProducts = async (req, res) => {
   try {
@@ -49,17 +61,38 @@ const getProductBySlug = async (req, res) => {
 
 const createProduct = async (req, res) => {
   try {
-    const newProduct = await Product.create(req.body);
-    res.status(201).json({
-      success: true,
-      data: newProduct
+    const { name, slug, brandId, brandName, categoryId, images, description, variants } = req.body;
+
+    // 1. Tự động tìm hoặc tạo mới Thương hiệu dựa theo slug để tránh trùng lặp
+    let finalBrandId = brandId;
+    if (!finalBrandId && brandName && brandName.trim()) {
+      const cleanName = brandName.trim();
+      const brandSlug = toSlug(cleanName);
+      let brand = await Brand.findOne({ slug: brandSlug });
+      if (!brand) {
+        brand = await Brand.create({ name: cleanName, slug: brandSlug });
+      }
+      finalBrandId = brand._id;
+    }
+
+    if (!finalBrandId) {
+      return res.status(400).json({ success: false, message: 'Vui lòng chọn hoặc nhập tên thương hiệu' });
+    }
+
+    // 2. Lưu sản phẩm kèm mảng link ảnh HTTPS từ Cloudinary
+    const newProduct = await Product.create({
+      name: name.trim(),
+      slug: slug ? slug.trim() : toSlug(name),
+      brandId: finalBrandId,
+      categoryId,
+      images: Array.isArray(images) ? images : [],
+      description: description || '',
+      variants
     });
+
+    res.status(201).json({ success: true, data: newProduct });
   } catch (error) {
-    res.status(400).json({
-      success: false,
-      message: 'Dữ liệu không đúng',
-      error: error.message
-    });
+    res.status(400).json({ success: false, message: 'Lỗi tạo sản phẩm: ' + error.message });
   }
 };
 
