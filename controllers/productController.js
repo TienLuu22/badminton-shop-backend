@@ -2,7 +2,6 @@ const Product = require('../models/Product');
 const Brand = require('../models/Brand');
 const Category = require('../models/Category');
 
-
 const toSlug = (str) => str
   .toLowerCase()
   .normalize('NFD')
@@ -11,8 +10,6 @@ const toSlug = (str) => str
   .replace(/[^a-z0-9\s-]/g, '')
   .trim()
   .replace(/\s+/g, '-');
-
-
 
 const getAllProducts = async (req, res) => {
   try {
@@ -61,37 +58,70 @@ const getProductBySlug = async (req, res) => {
 
 const createProduct = async (req, res) => {
   try {
-    const { name, slug, brandId, brandName, categoryId, images, description, variants } = req.body;
+    const {
+      name, slug,
+      brandId, brandName,
+      categoryId, categoryName,
+      images, description, variants
+    } = req.body;
 
-    // 1. Tự động tìm hoặc tạo mới Thương hiệu dựa theo slug để tránh trùng lặp
+    if (!name || !name.trim()) {
+      return res.status(400).json({ success: false, message: 'Tên sản phẩm không được để trống' });
+    }
+    if (!Array.isArray(variants) || variants.length === 0) {
+      return res.status(400).json({ success: false, message: 'Sản phẩm phải có ít nhất 1 phân loại (SKU)' });
+    }
+
+    // 1. Tự động tìm hoặc tạo mới Thương hiệu dựa theo slug
     let finalBrandId = brandId;
     if (!finalBrandId && brandName && brandName.trim()) {
-      const cleanName = brandName.trim();
-      const brandSlug = toSlug(cleanName);
+      const cleanBrand = brandName.trim();
+      const brandSlug = toSlug(cleanBrand);
       let brand = await Brand.findOne({ slug: brandSlug });
       if (!brand) {
-        brand = await Brand.create({ name: cleanName, slug: brandSlug });
+        brand = await Brand.create({ name: cleanBrand, slug: brandSlug });
       }
       finalBrandId = brand._id;
     }
 
-    if (!finalBrandId) {
-      return res.status(400).json({ success: false, message: 'Vui lòng chọn hoặc nhập tên thương hiệu' });
+    // 2. Tự động tìm hoặc tạo mới Danh mục dựa theo slug
+    let finalCategoryId = categoryId;
+    if (!finalCategoryId && categoryName && categoryName.trim()) {
+      const cleanCat = categoryName.trim();
+      const catSlug = toSlug(cleanCat);
+      let category = await Category.findOne({ slug: catSlug });
+      if (!category) {
+        category = await Category.create({ name: cleanCat, slug: catSlug });
+      }
+      finalCategoryId = category._id;
     }
 
-    // 2. Lưu sản phẩm kèm mảng link ảnh HTTPS từ Cloudinary
+    if (!finalBrandId || !finalCategoryId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vui lòng chọn hoặc nhập đầy đủ Thương hiệu và Danh mục'
+      });
+    }
+
+    // 3. Lưu sản phẩm kèm mảng link ảnh HTTPS từ Cloudinary
     const newProduct = await Product.create({
       name: name.trim(),
-      slug: slug ? slug.trim() : toSlug(name),
+      slug: slug && slug.trim() ? toSlug(slug) : toSlug(name),
       brandId: finalBrandId,
-      categoryId,
+      categoryId: finalCategoryId,
       images: Array.isArray(images) ? images : [],
-      description: description || '',
+      description: description ? description.trim() : '',
       variants
     });
 
     res.status(201).json({ success: true, data: newProduct });
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(400).json({
+        success: false,
+        message: 'Đường dẫn tĩnh (Slug) hoặc mã SKU đã tồn tại, vui lòng đổi tên khác'
+      });
+    }
     res.status(400).json({ success: false, message: 'Lỗi tạo sản phẩm: ' + error.message });
   }
 };
